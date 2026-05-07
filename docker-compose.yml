@@ -1,0 +1,29 @@
+services:
+  plex-vaapi:
+    build: .
+    image: plex-vaapi-amdgpu:latest
+    container_name: plex-vaapi
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      - TZ=Europe/London
+      - PUID=997
+      - PGID=986
+      - VERSION=docker
+      - PLEX_CLAIM=${PLEX_CLAIM:-}
+      - PLEX_MEDIA_SERVER_INFO_DEVICE=Docker Container (LinuxServer.io - VAAPI)
+    volumes:
+      - plex-vaapi-config:/config
+      - plex-vaapi-downloads:/downloads
+      - /mnt/WD40MassStorage:/mnt/WD40MassStorage:ro
+    tmpfs:
+      - /transcode:size=8g
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "992"
+      - "44"
+
+volumes:
+  plex-vaapi-config:
+  plex-vaapi-downloads:
