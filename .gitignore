@@ -8,6 +8,9 @@
 *.log
 logs/
 
+# Test fixtures (generated on demand by scripts/generate-test-fixture.sh)
+tests/fixtures/
+
 # Build artefacts
 dist/
 build/

@@ -1,0 +1,13 @@
+# Hadolint configuration for plex-vaapi.
+# Each suppression documents the rationale; review against the matching
+# project rule before adding any new entry.
+
+ignored:
+  # DL3018 — "Pin versions in apk add".
+  # Suppressed because the project deliberately tracks Alpine Edge with
+  # floating package versions per [Rule: Latest Versions] from
+  # brain-db/Claude/Framework/03-coding-standards.md and project Rule 4
+  # ("Mesa stack updates absorb automatically via ldd-driven discovery").
+  # Pinning would defeat the rolling-Mesa design that the image exists to
+  # provide.
+  - DL3018

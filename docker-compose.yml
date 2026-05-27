@@ -6,16 +6,16 @@ services:
     network_mode: host
     restart: unless-stopped
     environment:
-      - TZ=Europe/London
-      - PUID=997
-      - PGID=986
+      - TZ=${TZ:-Etc/UTC}
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
       - VERSION=docker
       - PLEX_CLAIM=${PLEX_CLAIM:-}
-      - PLEX_MEDIA_SERVER_INFO_DEVICE=Docker Container (LinuxServer.io - VAAPI)
+      - PLEX_MEDIA_SERVER_INFO_DEVICE=${PLEX_MEDIA_SERVER_INFO_DEVICE:-Docker Container (LinuxServer.io - VAAPI)}
     volumes:
       - plex-vaapi-config:/config
       - plex-vaapi-downloads:/downloads
-      - /mnt/WD40MassStorage:/mnt/WD40MassStorage:ro
+      - ${MEDIA_HOST_PATH:?MEDIA_HOST_PATH must be set in .env (see .env.example)}:${MEDIA_CONTAINER_PATH:-/data/media}:ro
     tmpfs:
       - /transcode:size=8g
     devices:

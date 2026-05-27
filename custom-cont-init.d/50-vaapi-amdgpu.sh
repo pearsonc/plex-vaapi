@@ -1,4 +1,5 @@
 #!/command/with-contenv bash
+# shellcheck shell=bash
 set -eu
 
 readonly VAAPI_DIR="/vaapi-amdgpu"

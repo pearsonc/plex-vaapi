@@ -24,6 +24,34 @@ This repository is in active development. A comprehensive README with installati
 
 The image bundles a current Mesa, musl, libva, and libdrm stack extracted from Alpine Edge alongside the `linuxserver/plex` base image, and uses idempotent binary wrappers — not s6 environment variables, the technique that broke earlier forks — to scope `LD_LIBRARY_PATH` and `LIBVA_DRIVERS_PATH` to the Plex Media Server process tree only. Wrapping at the binary level leaves Plex's healthcheck and the rest of the container environment untouched, which is why this approach works where prior approaches failed. ldd-driven transitive dependency discovery captures the full library closure automatically, so Mesa updates that introduce new dependencies are absorbed without manual intervention.
 
+## Testing
+
+A smoke-test harness exercises the wrapper layer end-to-end against a built
+image. The harness emits a JSON report under `logs/` and exits non-zero on
+any required-gate failure. Default mode skips GPU-bound gates when
+`/dev/dri/renderD128` is unavailable; strict mode is the CI/self-hosted GPU
+runner entry point.
+
+```bash
+make build           # build the image (always --pull base)
+make test            # smoke harness — default mode, skips allowed
+make test-strict     # smoke harness — strict mode (CI/self-hosted GPU runner)
+make lint            # hadolint + shellcheck across Dockerfile and scripts
+bats tests/          # init-script idempotency and prerequisite suites
+```
+
+Configuration values like `CONTAINER`, `FIXTURE_PATH`, `TZ`, `PUID`, `PGID`,
+and the media bind-mount come from a local `.env` (gitignored). Copy
+`.env.example`, set the values that apply to your host, and the Makefile
+plus `docker-compose.yml` pick them up automatically.
+
+The strict mode runs an additional `docker restart` against the target
+container to verify idempotency. Do not run `make test-strict` against a
+long-running production container without a maintenance window.
+
+See `tests/README.md` for the bats-core suite layout and CI orchestration
+notes.
+
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE) for the full text. The published Docker image is GPL-3.0 because it incorporates the `linuxserver/plex` GPL-3.0 base image.
