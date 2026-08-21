@@ -6,7 +6,7 @@
 # proves the wrappers survive a restart byte-for-byte and that the init log
 # carries the idempotency-branch markers on the second start.
 
-CONTAINER="plex-vaapi-bats-idemp"
+CONTAINER="plex-vaapi-bats-idemp-$$"
 IMAGE="${IMAGE:-plex-vaapi-amdgpu:latest}"
 INIT_SCRIPT_EXITED='50-vaapi-amdgpu.sh: exited'
 INIT_COMPLETE='[vaapi-amdgpu] init complete'
@@ -76,12 +76,19 @@ teardown_file() {
 }
 
 @test "wrapper sha256 stable across docker restart" {
-    local pre_transcoder pre_pms post_transcoder post_pms
+    local pre_transcoder pre_pms post_transcoder post_pms since_ts
     pre_transcoder=$(docker exec "$CONTAINER" sha256sum "/usr/lib/plexmediaserver/Plex Transcoder" | awk '{print $1}')
     pre_pms=$(docker exec "$CONTAINER" sha256sum "/usr/lib/plexmediaserver/Plex Media Server" | awk '{print $1}')
 
+    # [Rule: Cross-Restart Log Inspection Uses Pre-Restart Timestamp]
+    # Capture a Unix timestamp before the state change so the post-restart
+    # marker wait scopes its log read to lines emitted by the restart we
+    # just performed, not the previous lifecycle's already-wrapped lines
+    # (which a tail or relative "180s" window would also match).
+    since_ts=$(date -u +%s)
+    echo "$since_ts" > "$BATS_FILE_TMPDIR/restart_ts"
     docker restart "$CONTAINER" >/dev/null
-    wait_for_marker_since "$CONTAINER" "120s" "already wrapped" 60
+    wait_for_marker_since "$CONTAINER" "$since_ts" "already wrapped" 60
 
     post_transcoder=$(docker exec "$CONTAINER" sha256sum "/usr/lib/plexmediaserver/Plex Transcoder" | awk '{print $1}')
     post_pms=$(docker exec "$CONTAINER" sha256sum "/usr/lib/plexmediaserver/Plex Media Server" | awk '{print $1}')
@@ -92,8 +99,9 @@ teardown_file() {
 }
 
 @test "restart log shows already wrapped for both binaries (idempotency branch taken)" {
-    local recent
-    recent=$(docker logs --since 180s "$CONTAINER" 2>&1)
+    local since_ts recent
+    since_ts=$(cat "$BATS_FILE_TMPDIR/restart_ts")
+    recent=$(docker logs --since "$since_ts" "$CONTAINER" 2>&1)
     echo "$recent" | grep -qF "$ALREADY_WRAPPED_MARKER Transcoder already wrapped"
     echo "$recent" | grep -qF "$ALREADY_WRAPPED_MARKER Media Server already wrapped"
 }

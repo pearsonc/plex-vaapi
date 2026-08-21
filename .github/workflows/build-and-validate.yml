@@ -1,0 +1,304 @@
+# plex-vaapi build-and-validate workflow.
+#
+# Hybrid runner strategy: hosted Ubuntu runners cover lint, bats, the JSON
+# shape contract, and the smoke harness without /dev/dri (gates 5 and 7
+# auto-skip). A self-hosted runner on the AMD-GPU homelab covers the full
+# nine-gate strict smoke run including idempotency-restart.
+#
+# Branch protection on main requires every job below as a required check.
+# See docs/release-runbook.md for the one-time configuration walkthrough.
+
+name: build-and-validate
+
+on:
+  push:
+  pull_request:
+    branches: [develop, main]
+  workflow_dispatch:
+
+# Cancel a queued run when a superseding push lands on the same ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Read-only token surface — no job writes back to the repo.
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+
+      - name: Lint Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          config: .hadolint.yaml
+
+      - name: Lint shell scripts (shellcheck via Makefile)
+        # The Makefile's lint target also calls hadolint; we ran the action
+        # above for cached binaries. Re-running here for parity costs a
+        # second and asserts the make target itself stays callable.
+        run: |
+          # Stub hadolint so make lint does not fail when the action ran it
+          # already — make lint's shellcheck step is the load-bearing one
+          # for this job.
+          mkdir -p "$HOME/.local/bin"
+          printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/hadolint"
+          chmod +x "$HOME/.local/bin/hadolint"
+          export PATH="$HOME/.local/bin:$PATH"
+          make lint
+
+  bats:
+    name: bats
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install bats and jq
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bats jq
+
+      - name: Run hosted-runnable bats suites
+        # init-prerequisites.bats exercises the no-GPU and masked-bundle
+        # skip branches — perfect for a hosted runner. harness-cli.bats
+        # exercises driver CLI behaviour without touching a container
+        # (image-absent abort uses a definitely-missing image tag).
+        run: bats tests/init-prerequisites.bats tests/harness-cli.bats
+
+  harness-json-contract:
+    name: harness-json-contract
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install bats, jq, and ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bats jq ffmpeg
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image with GitHub Actions cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          tags: plex-vaapi-amdgpu:latest
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Write CI environment file
+        run: |
+          mkdir -p ci-media
+          cat > .env <<EOF
+          TZ=Etc/UTC
+          PUID=1000
+          PGID=1000
+          PLEX_MEDIA_SERVER_INFO_DEVICE=plex-vaapi CI
+          CONTAINER=plex-vaapi
+          FIXTURE_PATH=tests/fixtures/forcetranscode.mov
+          MEDIA_HOST_PATH=${{ github.workspace }}/ci-media
+          MEDIA_CONTAINER_PATH=/data/media
+          EOF
+
+      - name: Bring up container and wait for init complete
+        run: |
+          docker compose up -d
+          for _ in $(seq 1 60); do
+            if docker logs plex-vaapi 2>&1 | grep -qF '[vaapi-amdgpu] init complete'; then
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Generate fixture
+        run: make test-fixture
+
+      - name: Harness JSON contract test
+        # Runs the harness once against the running container and asserts
+        # every documented field, enum, and invariant per
+        # docs/test-harness-schema.md.
+        run: bats tests/harness-json-shape.bats
+
+      - name: Tear down container
+        if: always()
+        run: docker compose down -v
+
+  smoke-hosted:
+    name: smoke-hosted
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install jq and ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq ffmpeg
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image with GitHub Actions cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          tags: plex-vaapi-amdgpu:latest
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Write CI environment file
+        run: |
+          mkdir -p ci-media
+          cat > .env <<EOF
+          TZ=Etc/UTC
+          PUID=1000
+          PGID=1000
+          PLEX_MEDIA_SERVER_INFO_DEVICE=plex-vaapi CI
+          CONTAINER=plex-vaapi
+          FIXTURE_PATH=tests/fixtures/forcetranscode.mov
+          MEDIA_HOST_PATH=${{ github.workspace }}/ci-media
+          MEDIA_CONTAINER_PATH=/data/media
+          EOF
+
+      - name: Bring up container and wait for init complete
+        run: |
+          docker compose up -d
+          for _ in $(seq 1 60); do
+            if docker logs plex-vaapi 2>&1 | grep -qF '[vaapi-amdgpu] init complete'; then
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Generate fixture
+        run: make test-fixture
+
+      - name: Smoke harness (informational — gates 3,4,6,8,9 fail without /dev/dri)
+        # Without /dev/dri the init script skips the wrapper install and
+        # exits before logging "init complete", so several required gates
+        # fail by design. The hosted job is informational only — the
+        # signal is "image built, container started, harness ran to
+        # completion and emitted a JSON report". Gate-level functional
+        # verification is the self-hosted job's responsibility.
+        # make's argument parser does not pass --include-restart through
+        # to the recipe; invoke the driver directly per the plan.
+        run: |
+          bash scripts/test-vaapi.sh --container plex-vaapi --include-restart || true
+
+      - name: Verify harness wrote a JSON report
+        # Catastrophic-failure detection: the harness either runs to
+        # completion (writing a JSON file) or it doesn't. If it doesn't,
+        # something below the gate layer is wrong and the job should fail.
+        run: |
+          if ! ls logs/test-vaapi-*.json >/dev/null 2>&1; then
+            echo "ERROR: smoke harness did not write a JSON report" >&2
+            exit 1
+          fi
+
+      - name: Upload harness JSON report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-hosted-report
+          path: logs/test-vaapi-*.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Tear down container
+        if: always()
+        run: docker compose down -v
+
+  smoke-strict-gpu:
+    name: smoke-strict-gpu
+    # Self-hosted runner with /dev/dri. Gated to develop, main, PR events
+    # against develop or main, and manual dispatch so feature-branch pushes
+    # do not saturate the homelab runner.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.ref == 'refs/heads/develop' ||
+      github.ref == 'refs/heads/main' ||
+      (github.event_name == 'pull_request' &&
+        (github.base_ref == 'develop' || github.base_ref == 'main'))
+    runs-on: [self-hosted, linux, amd-gpu]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Write CI environment file
+        # COMPOSE_PROJECT_NAME isolates this run's named volumes from the
+        # production plex-vaapi compose project that also lives on this
+        # host. CONTAINER substitutes into docker-compose.yml's
+        # container_name so the CI container does not collide with the
+        # production container name either.
+        run: |
+          mkdir -p "${{ runner.temp }}/plex-vaapi-ci-media"
+          cat > .env <<EOF
+          COMPOSE_PROJECT_NAME=plex-vaapi-ci
+          TZ=Etc/UTC
+          PUID=1000
+          PGID=1000
+          PLEX_MEDIA_SERVER_INFO_DEVICE=plex-vaapi CI
+          CONTAINER=plex-vaapi-ci
+          FIXTURE_PATH=tests/fixtures/forcetranscode.mov
+          MEDIA_HOST_PATH=${{ runner.temp }}/plex-vaapi-ci-media
+          MEDIA_CONTAINER_PATH=/data/media
+          EOF
+
+      - name: Build image
+        # Self-hosted runner has local docker layer cache; no GHA cache step.
+        # The CI image tag matches the production tag (plex-vaapi-amdgpu:latest)
+        # so make build refreshes the shared image — the production
+        # container is unaffected until its next docker compose up -d.
+        run: make build
+
+      - name: Bring up CI container
+        run: |
+          docker compose up -d
+          for _ in $(seq 1 60); do
+            if docker logs plex-vaapi-ci 2>&1 | grep -qF '[vaapi-amdgpu] init complete'; then
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Generate fixture
+        run: make test-fixture
+
+      - name: Strict smoke + idempotency-restart
+        # make test-strict already wires --strict --include-restart.
+        run: make test-strict
+
+      - name: Upload harness JSON report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-strict-gpu-report
+          path: logs/test-vaapi-*.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Tear down CI container and volumes
+        if: always()
+        run: |
+          docker compose down -v
+          # Defensive cleanup in case docker compose down missed the
+          # named volumes (rare but happens on aborted runs).
+          docker volume rm \
+            plex-vaapi-ci_plex-vaapi-config \
+            plex-vaapi-ci_plex-vaapi-downloads 2>/dev/null || true

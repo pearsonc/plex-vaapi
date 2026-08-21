@@ -1,5 +1,7 @@
 # plex-vaapi
 
+[![build-and-validate](https://github.com/pearsonc/plex-vaapi/actions/workflows/build-and-validate.yml/badge.svg)](https://github.com/pearsonc/plex-vaapi/actions/workflows/build-and-validate.yml)
+
 A drop-in Plex Docker image that unlocks full hardware-accelerated transcoding on AMD GPUs under Linux — for streaming and sync downloads — and self-maintains by always running the latest Plex.
 
 ## What this fixes
@@ -50,7 +52,8 @@ container to verify idempotency. Do not run `make test-strict` against a
 long-running production container without a maintenance window.
 
 See `tests/README.md` for the bats-core suite layout and CI orchestration
-notes.
+notes, and `docs/release-runbook.md` for the maintainer-side branch
+protection and self-hosted runner registration walkthrough.
 
 ## License
 

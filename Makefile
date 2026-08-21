@@ -28,8 +28,10 @@ build:
 docker-build: build
 
 update:
+	@command -v docker >/dev/null 2>&1 || { echo "docker not installed"; exit 1; }
+	@docker compose version >/dev/null 2>&1 || { echo "docker compose plugin missing"; exit 1; }
 	docker compose build --pull
-	docker compose up -d
+	docker compose up -d --force-recreate
 
 test-fixture:
 	bash scripts/generate-test-fixture.sh --output $(FIXTURE_PATH)

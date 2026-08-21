@@ -2,7 +2,7 @@ services:
   plex-vaapi:
     build: .
     image: plex-vaapi-amdgpu:latest
-    container_name: plex-vaapi
+    container_name: ${CONTAINER:-plex-vaapi}
     network_mode: host
     restart: unless-stopped
     environment:

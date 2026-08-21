@@ -1,0 +1,25 @@
+# Dependabot configuration for plex-vaapi.
+#
+# Tracks GitHub Actions versions only. The Docker ecosystem is deliberately
+# omitted because the image's design intent is to roll Alpine Edge for the
+# Mesa stack and the linuxserver/plex:latest base image floats — see
+# project Rule 4 ("Mesa stack updates absorb automatically via ldd-driven
+# discovery") and the rolling-tag rationale in the Phase 1 doc. Pinning
+# base-image versions would defeat that design; if a regression lands
+# upstream, Phase 5 (Upstream Drift Detection) is the surface that catches
+# it, not Dependabot.
+
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    target-branch: "develop"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(actions)"
+    labels:
+      - "dependencies"
+      - "github-actions"

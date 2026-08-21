@@ -48,7 +48,7 @@ setup_file() {
 }
 
 @test "no /dev/dri device — init logs GPU-not-found skip; no wrap lines" {
-    local name="plex-vaapi-bats-no-gpu"
+    local name="plex-vaapi-bats-no-gpu-$$"
     start_container "$name"
     wait_for_init_script_exit "$name" 60
     run docker logs "$name"
@@ -59,7 +59,7 @@ setup_file() {
 }
 
 @test "Mesa bundle masked with tmpfs — init logs Mesa-missing skip; no wrap lines" {
-    local name="plex-vaapi-bats-no-mesa"
+    local name="plex-vaapi-bats-no-mesa-$$"
     start_container "$name" \
         --device /dev/dri:/dev/dri \
         --tmpfs /vaapi-amdgpu/dri:size=1m
@@ -72,7 +72,7 @@ setup_file() {
 }
 
 @test "musl bundle masked with tmpfs — init logs musl-missing skip; no wrap lines" {
-    local name="plex-vaapi-bats-no-musl"
+    local name="plex-vaapi-bats-no-musl-$$"
     start_container "$name" \
         --device /dev/dri:/dev/dri \
         --tmpfs /vaapi-amdgpu/lib:size=1m
